@@ -29,12 +29,12 @@ object SharedLightState {
 
     fun update(info: LightInfo) {
         current = info
-        notifyAll()
+        notifyListeners()
     }
 
     fun clear() {
         current = null
-        notifyAll()
+        notifyListeners()
     }
 
     fun get(): LightInfo? = current
@@ -48,7 +48,7 @@ object SharedLightState {
         listeners.remove(listener)
     }
 
-    private fun notifyAll() {
+    private fun notifyListeners() {
         val snapshot = current
         for (l in listeners) l(snapshot)
     }
