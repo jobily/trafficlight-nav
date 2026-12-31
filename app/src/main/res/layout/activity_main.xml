@@ -52,6 +52,18 @@
             android:layout_weight="1" />
 
         <Button
+            android:id="@+id/btnFloat"
+            style="@style/Widget.MaterialComponents.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/title_float_window"
+            android:textColor="@color/accent_teal"
+            android:textSize="@dimen/text_button"
+            android:minWidth="0dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp" />
+
+        <Button
             android:id="@+id/btnSettings"
             style="@style/Widget.MaterialComponents.Button.TextButton"
             android:layout_width="wrap_content"

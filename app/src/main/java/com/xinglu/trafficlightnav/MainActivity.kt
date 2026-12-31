@@ -12,19 +12,25 @@ import android.view.View
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.xinglu.trafficlightnav.databinding.ActivityMainBinding
+import com.xinglu.trafficlightnav.data.SharedLightState
 import com.xinglu.trafficlightnav.model.LightStatus
+import com.xinglu.trafficlightnav.service.FloatingWindowService
+import com.xinglu.trafficlightnav.service.ProbeLampPoller
 import com.xinglu.trafficlightnav.service.TrafficLightPoller
+import com.xinglu.trafficlightnav.voice.VoiceAnnouncer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-class MainActivity : AppCompatActivity(), CountdownManager.Listener, TrafficLightPoller.Listener {
+class MainActivity : AppCompatActivity(), CountdownManager.Listener, TrafficLightPoller.Listener,
+    ProbeLampPoller.Listener {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var countdownManager: CountdownManager
     private lateinit var wakeLock: PowerManager.WakeLock
     private lateinit var poller: TrafficLightPoller
+    private lateinit var probePoller: ProbeLampPoller
     private var toneGenerator: ToneGenerator? = null
 
     private var voiceEnabled = true
@@ -85,6 +91,13 @@ class MainActivity : AppCompatActivity(), CountdownManager.Listener, TrafficLigh
         poller = TrafficLightPoller(this, 5000)
         poller.setListener(this)
 
+        // 轨迹探灯：实车驾驶数据链路（GPS -> probe_lamp -> 前方路口灯态）
+        probePoller = ProbeLampPoller(this, 3000)
+        probePoller.setListener(this)
+
+        // 语音播报（系统 TTS）
+        VoiceAnnouncer.init(this)
+
         // 从设置读取自定义 linkid
         val prefs = getSharedPreferences("app_settings", Context.MODE_PRIVATE)
         val savedLinks = prefs.getString("pref_link_ids", "")
@@ -116,6 +129,19 @@ class MainActivity : AppCompatActivity(), CountdownManager.Listener, TrafficLigh
             startActivity(Intent(this, TrafficLightsActivity::class.java))
         }
 
+        binding.btnFloat.setOnClickListener {
+            if (!android.provider.Settings.canDrawOverlays(this)) {
+                val intent = Intent(
+                    android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    android.net.Uri.parse("package:$packageName")
+                )
+                startActivity(intent)
+            } else {
+                FloatingWindowService.start(this)
+                android.widget.Toast.makeText(this, "悬浮窗已开启", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+
         binding.switchAuto.setOnCheckedChangeListener { _, isChecked ->
             autoCycleEnabled = isChecked
             if (isChecked && !isUsingRealData) {
@@ -130,6 +156,7 @@ class MainActivity : AppCompatActivity(), CountdownManager.Listener, TrafficLigh
 
         // 启动真实 API 轮询 + 模拟循环作为初始显示
         poller.start()
+        probePoller.start()
         switchToMockMode()
         showState(TrafficLightView.LightState.RED, 60)
         advanceToNextCycle()
@@ -145,11 +172,14 @@ class MainActivity : AppCompatActivity(), CountdownManager.Listener, TrafficLigh
         if (!savedLinks.isNullOrEmpty()) {
             poller.setLinkIds(savedLinks)
         }
+        probePoller.enabled = prefs.getBoolean("pref_probe_enabled", true)
     }
 
     override fun onDestroy() {
         poller.stop()
+        probePoller.stop()
         countdownManager.stop()
+        VoiceAnnouncer.shutdown()
         toneGenerator?.release()
         toneGenerator = null
         wakeLock.release()
@@ -165,6 +195,16 @@ class MainActivity : AppCompatActivity(), CountdownManager.Listener, TrafficLigh
             binding.switchAuto.isChecked = false
             binding.tvDataSource.text = "实时数据"
         }
+        SharedLightState.update(
+            SharedLightState.LightInfo(
+                status = light.status,
+                countdownSeconds = light.countdownSeconds,
+                roadFlowDirection = light.roadFlowDirection,
+                linkId = light.linkId,
+                source = SharedLightState.Source.LINKID
+            )
+        )
+        VoiceAnnouncer.onLightChanged(light.status, light.countdownSeconds)
 
         val viewState = when (light.status) {
             LightStatus.RED -> TrafficLightView.LightState.RED
@@ -209,6 +249,44 @@ class MainActivity : AppCompatActivity(), CountdownManager.Listener, TrafficLigh
         }
     }
 
+    // ===== ProbeLampPoller.Listener（轨迹探灯：实车驾驶优先数据源） =====
+
+    override fun onProbeLight(light: ProbeLampPoller.ProbeLight) {
+        // 探灯数据与车辆实际行驶位置直接相关，优先级高于固定 linkid 轮询
+        if (!isUsingRealData) {
+            isUsingRealData = true
+            autoCycleEnabled = false
+            binding.switchAuto.isChecked = false
+        }
+        binding.tvDataSource.text = "实时探灯"
+        onRealTimeLight(
+            TrafficLightPoller.RealTimeLight(
+                status = light.status,
+                countdownSeconds = light.countdownSeconds,
+                linkId = light.linkId,
+                roadFlowDirection = light.roadFlowDirection,
+                outLinkIds = null
+            )
+        )
+        // 补充显示前方路口距离
+        if (light.distanceMeters > 0) {
+            binding.tvCrossingDistance.text =
+                if (light.distanceMeters >= 1000)
+                    String.format("%.1fkm", light.distanceMeters / 1000f)
+                else "${light.distanceMeters}m"
+        }
+    }
+
+    override fun onProbeError(statusCode: Int, message: String?) {
+        // 探灯失败时回退 linkid 轮询 / 模拟模式，不打断界面
+        if (statusCode == -1) {
+            // AK 未配置：只提示一次
+            if (binding.tvDataSource.text != "实时数据") {
+                binding.tvDataSource.text = "未配置AK(模拟模式)"
+            }
+        }
+    }
+
     // ===== 模拟循环 =====
 
     private fun switchToMockMode() {
@@ -222,6 +300,22 @@ class MainActivity : AppCompatActivity(), CountdownManager.Listener, TrafficLigh
 
     private fun showState(state: TrafficLightView.LightState, seconds: Int) {
         binding.trafficLightView.setState(state)
+
+        // 同步到全局灯态总线（悬浮窗跟随显示模拟数据）
+        val mockStatus = when (state) {
+            TrafficLightView.LightState.RED -> LightStatus.RED
+            TrafficLightView.LightState.YELLOW -> LightStatus.YELLOW
+            TrafficLightView.LightState.GREEN -> LightStatus.GREEN
+            TrafficLightView.LightState.OFF -> LightStatus.UNKNOWN
+        }
+        SharedLightState.update(
+            SharedLightState.LightInfo(
+                status = mockStatus,
+                countdownSeconds = seconds,
+                source = SharedLightState.Source.MOCK
+            )
+        )
+        VoiceAnnouncer.onLightChanged(mockStatus, seconds)
 
         val (statusText, statusColor) = when (state) {
             TrafficLightView.LightState.RED -> getString(R.string.red_light) to R.color.light_red
@@ -248,6 +342,7 @@ class MainActivity : AppCompatActivity(), CountdownManager.Listener, TrafficLigh
 
     override fun onTick(secondsRemaining: Int) {
         binding.tvCountdown.text = String.format("%02d", secondsRemaining)
+        VoiceAnnouncer.onCountdownTick(lastLightStatus, secondsRemaining)
         if (secondsRemaining <= 3 && secondsRemaining > 0 && secondsRemaining != lastBeepSecond) {
             lastBeepSecond = secondsRemaining
             playBeep(1)
@@ -296,5 +391,6 @@ class MainActivity : AppCompatActivity(), CountdownManager.Listener, TrafficLigh
         val prefs: SharedPreferences = getSharedPreferences("app_settings", Context.MODE_PRIVATE)
         voiceEnabled = prefs.getBoolean("pref_voice_enabled", true)
         voiceMode = prefs.getString("pref_voice_mode", "instant") ?: "instant"
+        VoiceAnnouncer.updateSettings(voiceEnabled, voiceMode)
     }
 }

@@ -17,6 +17,18 @@
     <string name="mode_auto">自动</string>
     <string name="mode_manual">手动</string>
 
+    <!-- 悬浮窗 -->
+    <string name="title_float_window">悬浮窗</string>
+    <string name="float_window_running">红绿灯悬浮窗运行中</string>
+
+    <!-- 探灯设置 -->
+    <string name="pref_probe_enabled">开启轨迹探灯</string>
+    <string name="pref_probe_enabled_summary">行驶中自动探测前方路口灯态（消耗少量流量）</string>
+
+    <!-- 自启动设置 -->
+    <string name="pref_autostart">开机 / 上电自启动</string>
+    <string name="pref_autostart_summary">车机开机或车辆上电（ACC）时自动拉起悬浮窗</string>
+
     <!-- 设置页 -->
     <string name="title_settings">设置</string>
     <string name="pref_category_display">显示</string>

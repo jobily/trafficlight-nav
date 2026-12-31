@@ -18,7 +18,7 @@ class CountdownManager private constructor(
         fun onFinished()
     }
 
-    private var listener: Listener? = null
+    private val listeners = java.util.concurrent.CopyOnWriteArrayList<Listener>()
     private var remainingSeconds: Int = 0
     private var targetSeconds: Int = 0
     private var isRunning: Boolean = false
@@ -37,10 +37,10 @@ class CountdownManager private constructor(
                 remainingSeconds = 0
                 isRunning = false
                 handler.removeCallbacks(this)
-                listener?.onFinished()
+                notify { it.onFinished() }
             } else {
                 remainingSeconds = newRemaining
-                listener?.onTick(remainingSeconds)
+                notifyTick(remainingSeconds)
                 handler.postDelayed(this, intervalMillis)
             }
         }
@@ -58,8 +58,25 @@ class CountdownManager private constructor(
 
     private constructor() : this(Handler(Looper.getMainLooper()))
 
+    /** 兼容旧接口：替换全部监听器 */
     fun setListener(listener: Listener) {
-        this.listener = listener
+        listeners.clear()
+        listeners.add(listener)
+    }
+
+    /** 新增监听器（悬浮窗 / 主界面 / 语音可并存） */
+    fun addListener(listener: Listener) {
+        listeners.add(listener)
+    }
+
+    fun removeListener(listener: Listener) {
+        listeners.remove(listener)
+    }
+
+    private fun notifyTick(seconds: Int) = notify { it.onTick(seconds) }
+
+    private inline fun notify(block: (Listener) -> Unit) {
+        for (l in listeners) block(l)
     }
 
     /** 设置总时长（秒），不自动开始 */
@@ -68,7 +85,7 @@ class CountdownManager private constructor(
         remainingSeconds = targetSeconds
         isRunning = false
         handler.removeCallbacks(runnable)
-        listener?.onTick(remainingSeconds)
+        notifyTick(remainingSeconds)
     }
 
     /** 开始倒计时 */
@@ -77,7 +94,7 @@ class CountdownManager private constructor(
         isRunning = true
         startTimeMillis = System.currentTimeMillis()
         handler.removeCallbacks(runnable)
-        listener?.onTick(remainingSeconds)
+        notifyTick(remainingSeconds)
         handler.postDelayed(runnable, intervalMillis)
     }
 
@@ -92,7 +109,7 @@ class CountdownManager private constructor(
         isRunning = false
         handler.removeCallbacks(runnable)
         remainingSeconds = targetSeconds
-        listener?.onTick(remainingSeconds)
+        notifyTick(remainingSeconds)
     }
 
     /** 停止并清零 */
@@ -100,7 +117,7 @@ class CountdownManager private constructor(
         isRunning = false
         handler.removeCallbacks(runnable)
         remainingSeconds = 0
-        listener?.onTick(0)
+        notifyTick(0)
     }
 
     fun isRunning(): Boolean = isRunning

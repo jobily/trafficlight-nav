@@ -62,6 +62,20 @@ class SettingsActivity : AppCompatActivity() {
             prefs.edit().putBoolean("pref_voice_enabled", isChecked).apply()
         }
 
+        // ===== 轨迹探灯开关 =====
+        val switchProbe = findViewById<Switch>(R.id.switchProbeEnabled)
+        switchProbe.isChecked = prefs.getBoolean("pref_probe_enabled", true)
+        switchProbe.setOnCheckedChangeListener { _, isChecked ->
+            prefs.edit().putBoolean("pref_probe_enabled", isChecked).apply()
+        }
+
+        // ===== 开机自启动开关 =====
+        val switchAutostart = findViewById<Switch>(R.id.switchAutostart)
+        switchAutostart.isChecked = prefs.getBoolean("pref_autostart", true)
+        switchAutostart.setOnCheckedChangeListener { _, isChecked ->
+            prefs.edit().putBoolean("pref_autostart", isChecked).apply()
+        }
+
         // ===== 提示模式 =====
         val voiceModeEntries = resources.getStringArray(R.array.voice_mode_entries)
         val voiceModeValues = resources.getStringArray(R.array.voice_mode_values)
